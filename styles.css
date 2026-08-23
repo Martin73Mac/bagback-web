@@ -133,3 +133,8 @@ h2 { margin: 0; font-size: 1.14rem; }
   .bag-actions button { min-width: 92px; padding-left: 8px; padding-right: 8px; font-size: .88rem; }
   .map-card { height: 320px; }
 }
+
+.version-note {
+  color: var(--muted);
+  font-size: 0.82rem;
+}
