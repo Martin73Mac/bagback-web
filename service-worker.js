@@ -1,8 +1,16 @@
-'use strict';
+﻿'use strict';
 
 // Only first-party, explicitly listed app-shell files are cached.
 // No arbitrary same-origin responses and no third-party resources are stored.
-const CACHE = 'bagback-shell-v3';
+const CACHE = 'bagback-shell-v4';
+
+// make-max-strict.ps1 replaces this empty list after vendoring MapLibre.
+const VENDOR = [
+  './vendor/maplibre-gl-csp.js',
+  './vendor/maplibre-gl-csp-worker.js',
+  './vendor/maplibre-gl.css'
+];
+
 const SHELL = [
   './',
   './index.html',
@@ -11,7 +19,8 @@ const SHELL = [
   './manifest.webmanifest',
   './icons/icon-192.png',
   './icons/icon-512.png',
-  './icons/apple-touch-icon.png'
+  './icons/apple-touch-icon.png',
+  ...VENDOR
 ];
 
 const SHELL_PATHS = new Set(SHELL.map(path => new URL(path, self.location.href).pathname));
@@ -65,3 +74,4 @@ self.addEventListener('fetch', event => {
     }
   })());
 });
+
