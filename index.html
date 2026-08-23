@@ -77,19 +77,48 @@
       </div>
     </section>
 
+    <section class="card settings-card" aria-labelledby="reminderSettingsTitle">
+      <h2 id="reminderSettingsTitle">Reminder settings</h2>
+      <p>BagBack first arms a saved bag after you move far enough away, then alerts you when you return within the alert distance.</p>
+
+      <div class="settings-grid">
+        <label class="setting-field" for="armDistanceInput">
+          <span>Arm distance</span>
+          <span class="input-with-unit">
+            <input id="armDistanceInput" type="number" inputmode="numeric" min="20" max="2000" step="5" autocomplete="off">
+            <span>m</span>
+          </span>
+          <small>Must be greater than the alert distance.</small>
+        </label>
+
+        <label class="setting-field" for="alertDistanceInput">
+          <span>Alert distance</span>
+          <span class="input-with-unit">
+            <input id="alertDistanceInput" type="number" inputmode="numeric" min="5" max="200" step="5" autocomplete="off">
+            <span>m</span>
+          </span>
+          <small>BagBack alerts when you return this close to an armed bag.</small>
+        </label>
+      </div>
+
+      <button id="saveSettingsBtn" class="secondary settings-save" type="button">Save reminder settings</button>
+      <p id="settingsMessage" class="settings-message" role="status" aria-live="polite"></p>
+      <p class="settings-limit"><strong>iPhone limitation:</strong> proximity alerts can only be evaluated while the PWA is running and receiving location updates.</p>
+    </section>
+
     <section class="card settings-card">
-      <h2>Web version</h2>
-      <p>Install on iPhone: open this page in Safari, tap Share, then Add to Home Screen.</p>
+      <h2>About & privacy</h2>
       <p>Your walk and bag data stays in this browser on this device. The map uses OpenFreeMap.</p>
-      <p class="version-note">Web build 0.1.2 strict</p>
+      <p>Install on iPhone: open this page in Safari, tap Share, then Add to Home Screen.</p>
+      <p class="version-note">Web build 0.1.3 max-strict</p>
       <div class="settings-actions">
-        <a href="https://martin73mac.github.io/bagback-privacy/" target="_blank" rel="noopener noreferrer">Privacy policy</a>
-        <button id="clearDataBtn" class="danger-link">Clear local data</button>
+        <a class="privacy-link" href="https://martin73mac.github.io/bagback-privacy/" target="_blank" rel="noopener noreferrer">Privacy policy</a>
+        <button id="clearDataBtn" class="danger-link" type="button">Clear local data</button>
       </div>
     </section>
   </main>
 
-  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+  <div id="toast" class="toast" role="status" aria-live="assertive"></div>
 </body>
 </html>
 

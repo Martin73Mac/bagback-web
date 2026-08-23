@@ -3,9 +3,22 @@
 const STORAGE_KEY = 'bagback-pwa-state-v1';
 const GPS_MAX_AGE_MS = 15000;
 const GPS_MAX_ACCURACY_M = 35;
+const DEFAULT_ARM_DISTANCE_M = 30;
+const DEFAULT_ALERT_DISTANCE_M = 15;
+const MIN_ARM_DISTANCE_M = 20;
+const MAX_ARM_DISTANCE_M = 2000;
+const MIN_ALERT_DISTANCE_M = 5;
+const MAX_ALERT_DISTANCE_M = 200;
+
+function defaultSettings() {
+  return {
+    armDistanceM: DEFAULT_ARM_DISTANCE_M,
+    alertDistanceM: DEFAULT_ALERT_DISTANCE_M
+  };
+}
 
 function emptyStateModel() {
-  return { activeWalk: null, bags: [] };
+  return { activeWalk: null, bags: [], settings: defaultSettings() };
 }
 
 let state = loadState();
@@ -32,6 +45,10 @@ const emptyState = el('emptyState');
 const bagCount = el('bagCount');
 const centerMapBtn = el('centerMapBtn');
 const clearDataBtn = el('clearDataBtn');
+const armDistanceInput = el('armDistanceInput');
+const alertDistanceInput = el('alertDistanceInput');
+const saveSettingsBtn = el('saveSettingsBtn');
+const settingsMessage = el('settingsMessage');
 const toast = el('toast');
 
 function finiteNumber(value) {
@@ -50,9 +67,31 @@ function validTimestamp(value) {
   return finiteNumber(value) && value > 0 && value < 4102444800000;
 }
 
+function sanitizeSettings(candidate) {
+  const settings = defaultSettings();
+  if (!candidate || typeof candidate !== 'object') return settings;
+
+  const arm = Number(candidate.armDistanceM);
+  const alert = Number(candidate.alertDistanceM);
+
+  if (Number.isFinite(arm) && arm >= MIN_ARM_DISTANCE_M && arm <= MAX_ARM_DISTANCE_M) {
+    settings.armDistanceM = Math.round(arm);
+  }
+  if (Number.isFinite(alert) && alert >= MIN_ALERT_DISTANCE_M && alert <= MAX_ALERT_DISTANCE_M) {
+    settings.alertDistanceM = Math.round(alert);
+  }
+
+  if (settings.armDistanceM <= settings.alertDistanceM) {
+    return defaultSettings();
+  }
+  return settings;
+}
+
 function sanitizeState(candidate) {
   const clean = emptyStateModel();
   if (!candidate || typeof candidate !== 'object') return clean;
+
+  clean.settings = sanitizeSettings(candidate.settings);
 
   if (candidate.activeWalk && typeof candidate.activeWalk === 'object') {
     const { id, startedAt } = candidate.activeWalk;
@@ -75,7 +114,8 @@ function sanitizeState(candidate) {
         lat: bag.lat,
         lon: bag.lon,
         droppedAt: bag.droppedAt,
-        pickedAt: bag.pickedAt
+        pickedAt: bag.pickedAt,
+        alertArmed: bag.alertArmed === true
       }));
   }
 
@@ -110,7 +150,7 @@ function showToast(message) {
   clearTimeout(toastTimer);
   toast.textContent = message;
   toast.classList.add('show');
-  toastTimer = setTimeout(() => toast.classList.remove('show'), 2600);
+  toastTimer = setTimeout(() => toast.classList.remove('show'), 3200);
 }
 
 function startLocationWatch() {
@@ -134,6 +174,7 @@ function startLocationWatch() {
         accuracy,
         timestamp: finiteNumber(position.timestamp) ? position.timestamp : Date.now()
       };
+      evaluateProximityAlerts();
       render();
     },
     error => {
@@ -182,7 +223,8 @@ function dropBag() {
     lat: currentLocation.lat,
     lon: currentLocation.lon,
     droppedAt: Date.now(),
-    pickedAt: null
+    pickedAt: null,
+    alertArmed: false
   });
   saveState();
   render();
@@ -194,17 +236,56 @@ function pickUpBag(id) {
   const bag = state.bags.find(b => b.id === id);
   if (!bag) return;
   bag.pickedAt = Date.now();
+  bag.alertArmed = false;
   saveState();
   render();
   showToast('Bag picked up');
 }
 
 function clearData() {
-  if (!confirm('Delete all BagBack data stored in this browser?')) return;
+  if (!confirm('Delete all BagBack data and settings stored in this browser?')) return;
   state = emptyStateModel();
   localStorage.removeItem(STORAGE_KEY);
+  renderSettings();
   render();
   showToast('Local data cleared');
+}
+
+function saveReminderSettings() {
+  const arm = Number(armDistanceInput.value);
+  const alert = Number(alertDistanceInput.value);
+
+  if (!Number.isFinite(arm) || arm < MIN_ARM_DISTANCE_M || arm > MAX_ARM_DISTANCE_M) {
+    settingsMessage.textContent = `Arm distance must be ${MIN_ARM_DISTANCE_M}-${MAX_ARM_DISTANCE_M} m.`;
+    settingsMessage.className = 'settings-message error';
+    return;
+  }
+  if (!Number.isFinite(alert) || alert < MIN_ALERT_DISTANCE_M || alert > MAX_ALERT_DISTANCE_M) {
+    settingsMessage.textContent = `Alert distance must be ${MIN_ALERT_DISTANCE_M}-${MAX_ALERT_DISTANCE_M} m.`;
+    settingsMessage.className = 'settings-message error';
+    return;
+  }
+  if (arm <= alert) {
+    settingsMessage.textContent = 'Arm distance must be greater than alert distance.';
+    settingsMessage.className = 'settings-message error';
+    return;
+  }
+
+  state.settings = {
+    armDistanceM: Math.round(arm),
+    alertDistanceM: Math.round(alert)
+  };
+  saveState();
+  renderSettings();
+  settingsMessage.textContent = 'Reminder settings saved on this device.';
+  settingsMessage.className = 'settings-message success';
+  showToast('Reminder settings saved');
+  evaluateProximityAlerts();
+}
+
+function renderSettings() {
+  armDistanceInput.value = String(state.settings.armDistanceM);
+  alertDistanceInput.value = String(state.settings.alertDistanceM);
 }
 
 function haversineMeters(aLat, aLon, bLat, bLon) {
@@ -224,6 +305,42 @@ function bearingDegrees(aLat, aLon, bLat, bLon) {
   const y = Math.sin(dl) * Math.cos(p2);
   const x = Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl);
   return (Math.atan2(y, x) * 180 / Math.PI + 360) % 360;
+}
+
+function evaluateProximityAlerts() {
+  if (!state.activeWalk || !currentLocation) return;
+
+  const { armDistanceM, alertDistanceM } = state.settings;
+  let changed = false;
+  const nearby = [];
+
+  for (const bag of state.bags.filter(b => !b.pickedAt)) {
+    const distance = haversineMeters(currentLocation.lat, currentLocation.lon, bag.lat, bag.lon);
+
+    if (distance >= armDistanceM) {
+      if (!bag.alertArmed) {
+        bag.alertArmed = true;
+        changed = true;
+      }
+      continue;
+    }
+
+    if (bag.alertArmed && distance <= alertDistanceM) {
+      bag.alertArmed = false;
+      changed = true;
+      nearby.push({ bag, distance });
+    }
+  }
+
+  if (changed) saveState();
+
+  if (nearby.length > 0) {
+    nearby.sort((a, b) => a.distance - b.distance);
+    const nearest = nearby[0];
+    const label = bagIsForgotten(nearest.bag) ? 'Forgotten bag' : 'Bag';
+    showToast(`${label} nearby - about ${Math.round(nearest.distance)} m away`);
+    if (typeof navigator.vibrate === 'function') navigator.vibrate([160, 80, 160]);
+  }
 }
 
 function formatDistance(m) {
@@ -452,6 +569,7 @@ dropBagBtn.addEventListener('click', dropBag);
 compassBtn.addEventListener('click', enableCompass);
 centerMapBtn.addEventListener('click', centerMap);
 clearDataBtn.addEventListener('click', clearData);
+saveSettingsBtn.addEventListener('click', saveReminderSettings);
 
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') startLocationWatch();
@@ -469,6 +587,7 @@ if ('serviceWorker' in navigator) {
 }
 
 window.addEventListener('load', () => {
+  renderSettings();
   initMap();
   startLocationWatch();
   render();
