@@ -1,13 +1,12 @@
-'use strict';
+﻿'use strict';
 
 const STORAGE_KEY = 'bagback-pwa-state-v1';
 const GPS_MAX_AGE_MS = 15000;
 const GPS_MAX_ACCURACY_M = 35;
 
-const defaultState = {
-  activeWalk: null,
-  bags: []
-};
+function emptyStateModel() {
+  return { activeWalk: null, bags: [] };
+}
 
 let state = loadState();
 let currentLocation = null;
@@ -35,12 +34,62 @@ const centerMapBtn = el('centerMapBtn');
 const clearDataBtn = el('clearDataBtn');
 const toast = el('toast');
 
+function finiteNumber(value) {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function validCoordinate(lat, lon) {
+  return finiteNumber(lat) && finiteNumber(lon) && lat >= -90 && lat <= 90 && lon >= -180 && lon <= 180;
+}
+
+function validId(value) {
+  return typeof value === 'string' && value.length >= 1 && value.length <= 128;
+}
+
+function validTimestamp(value) {
+  return finiteNumber(value) && value > 0 && value < 4102444800000;
+}
+
+function sanitizeState(candidate) {
+  const clean = emptyStateModel();
+  if (!candidate || typeof candidate !== 'object') return clean;
+
+  if (candidate.activeWalk && typeof candidate.activeWalk === 'object') {
+    const { id, startedAt } = candidate.activeWalk;
+    if (validId(id) && validTimestamp(startedAt)) {
+      clean.activeWalk = { id, startedAt };
+    }
+  }
+
+  if (Array.isArray(candidate.bags)) {
+    clean.bags = candidate.bags
+      .filter(bag => bag && typeof bag === 'object')
+      .filter(bag => validId(bag.id) && validId(bag.walkId))
+      .filter(bag => validCoordinate(bag.lat, bag.lon))
+      .filter(bag => validTimestamp(bag.droppedAt))
+      .filter(bag => bag.pickedAt === null || validTimestamp(bag.pickedAt))
+      .slice(0, 5000)
+      .map(bag => ({
+        id: bag.id,
+        walkId: bag.walkId,
+        lat: bag.lat,
+        lon: bag.lon,
+        droppedAt: bag.droppedAt,
+        pickedAt: bag.pickedAt
+      }));
+  }
+
+  return clean;
+}
+
 function loadState() {
   try {
-    const parsed = JSON.parse(localStorage.getItem(STORAGE_KEY));
-    if (parsed && Array.isArray(parsed.bags)) return parsed;
-  } catch (_) {}
-  return structuredClone(defaultState);
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return emptyStateModel();
+    return sanitizeState(JSON.parse(raw));
+  } catch (_) {
+    return emptyStateModel();
+  }
 }
 
 function saveState() {
@@ -49,7 +98,12 @@ function saveState() {
 
 function uuid() {
   if (crypto.randomUUID) return crypto.randomUUID();
-  return Date.now().toString(36) + Math.random().toString(36).slice(2);
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
 function showToast(message) {
@@ -65,14 +119,20 @@ function startLocationWatch() {
     gpsDetail.textContent = 'This browser does not provide geolocation.';
     return;
   }
+
   if (watchId !== null) navigator.geolocation.clearWatch(watchId);
   watchId = navigator.geolocation.watchPosition(
     position => {
+      const lat = position.coords.latitude;
+      const lon = position.coords.longitude;
+      const accuracy = position.coords.accuracy;
+      if (!validCoordinate(lat, lon) || !finiteNumber(accuracy) || accuracy < 0) return;
+
       currentLocation = {
-        lat: position.coords.latitude,
-        lon: position.coords.longitude,
-        accuracy: position.coords.accuracy,
-        timestamp: position.timestamp || Date.now()
+        lat,
+        lon,
+        accuracy,
+        timestamp: finiteNumber(position.timestamp) ? position.timestamp : Date.now()
       };
       render();
     },
@@ -93,7 +153,7 @@ function startLocationWatch() {
 function locationFresh() {
   if (!currentLocation) return false;
   const age = Date.now() - currentLocation.timestamp;
-  return age <= GPS_MAX_AGE_MS && currentLocation.accuracy <= GPS_MAX_ACCURACY_M;
+  return age >= 0 && age <= GPS_MAX_AGE_MS && currentLocation.accuracy <= GPS_MAX_ACCURACY_M;
 }
 
 function startWalk() {
@@ -130,6 +190,7 @@ function dropBag() {
 }
 
 function pickUpBag(id) {
+  if (!validId(id)) return;
   const bag = state.bags.find(b => b.id === id);
   if (!bag) return;
   bag.pickedAt = Date.now();
@@ -140,7 +201,7 @@ function pickUpBag(id) {
 
 function clearData() {
   if (!confirm('Delete all BagBack data stored in this browser?')) return;
-  state = structuredClone(defaultState);
+  state = emptyStateModel();
   localStorage.removeItem(STORAGE_KEY);
   render();
   showToast('Local data cleared');
@@ -182,7 +243,9 @@ function bagIsForgotten(bag) {
 }
 
 function directionUrl(bag) {
-  return `https://maps.apple.com/?daddr=${encodeURIComponent(bag.lat + ',' + bag.lon)}&dirflg=w`;
+  if (!bag || !validCoordinate(bag.lat, bag.lon)) return null;
+  const destination = `${bag.lat.toFixed(7)},${bag.lon.toFixed(7)}`;
+  return `https://maps.apple.com/?daddr=${encodeURIComponent(destination)}&dirflg=w`;
 }
 
 function relativeArrowRotation(bag) {
@@ -191,46 +254,68 @@ function relativeArrowRotation(bag) {
   return compassHeading == null ? bearing : (bearing - compassHeading + 360) % 360;
 }
 
+function textElement(tag, className, text) {
+  const node = document.createElement(tag);
+  if (className) node.className = className;
+  node.textContent = text;
+  return node;
+}
+
 function renderBags() {
-  const unpicked = state.bags.filter(b => !b.pickedAt).map(b => ({
-    ...b,
-    distance: currentLocation ? haversineMeters(currentLocation.lat, currentLocation.lon, b.lat, b.lon) : Infinity
-  })).sort((a, b) => a.distance - b.distance);
+  const unpicked = state.bags
+    .filter(b => !b.pickedAt)
+    .map(b => ({
+      ...b,
+      distance: currentLocation ? haversineMeters(currentLocation.lat, currentLocation.lon, b.lat, b.lon) : Infinity
+    }))
+    .sort((a, b) => a.distance - b.distance);
 
   bagCount.textContent = String(unpicked.length);
   emptyState.hidden = unpicked.length > 0;
-  bagList.innerHTML = '';
+  bagList.replaceChildren();
 
   for (const bag of unpicked) {
     const card = document.createElement('article');
     card.className = 'card bag-card';
-    const forgotten = bagIsForgotten(bag);
-    const rot = relativeArrowRotation(bag);
-    card.innerHTML = `
-      <div class="bag-main">
-        <div class="bag-top">
-          <span class="bag-label">Bag</span>
-          ${forgotten ? '<span class="forgotten">Forgotten</span>' : ''}
-        </div>
-        <div class="bag-distance"><span class="arrow" style="transform:rotate(${rot}deg)">&#8593;</span>${formatDistance(bag.distance)}</div>
-        <div class="bag-meta">Dropped ${formatTime(bag.droppedAt)}</div>
-      </div>
-      <div class="bag-actions">
-        <button class="pickup-btn" data-pickup="${bag.id}">Pick up</button>
-        <button class="directions-btn" data-directions="${bag.id}">Directions</button>
-      </div>`;
+
+    const bagMain = document.createElement('div');
+    bagMain.className = 'bag-main';
+
+    const bagTop = document.createElement('div');
+    bagTop.className = 'bag-top';
+    bagTop.appendChild(textElement('span', 'bag-label', 'Bag'));
+    if (bagIsForgotten(bag)) {
+      bagTop.appendChild(textElement('span', 'forgotten', 'Forgotten'));
+    }
+
+    const distance = document.createElement('div');
+    distance.className = 'bag-distance';
+    const arrow = textElement('span', 'arrow', 'â†‘');
+    arrow.style.transform = `rotate(${relativeArrowRotation(bag)}deg)`;
+    distance.appendChild(arrow);
+    distance.appendChild(document.createTextNode(formatDistance(bag.distance)));
+
+    const meta = textElement('div', 'bag-meta', `Dropped ${formatTime(bag.droppedAt)}`);
+    bagMain.append(bagTop, distance, meta);
+
+    const actions = document.createElement('div');
+    actions.className = 'bag-actions';
+
+    const pickupButton = textElement('button', 'pickup-btn', 'Pick up');
+    pickupButton.type = 'button';
+    pickupButton.addEventListener('click', () => pickUpBag(bag.id));
+
+    const directionsButton = textElement('button', 'directions-btn', 'Directions');
+    directionsButton.type = 'button';
+    directionsButton.addEventListener('click', () => {
+      const url = directionUrl(bag);
+      if (url) window.open(url, '_blank', 'noopener,noreferrer');
+    });
+
+    actions.append(pickupButton, directionsButton);
+    card.append(bagMain, actions);
     bagList.appendChild(card);
   }
-
-  bagList.querySelectorAll('[data-pickup]').forEach(button => {
-    button.addEventListener('click', () => pickUpBag(button.dataset.pickup));
-  });
-  bagList.querySelectorAll('[data-directions]').forEach(button => {
-    button.addEventListener('click', () => {
-      const bag = state.bags.find(b => b.id === button.dataset.directions);
-      if (bag) window.open(directionUrl(bag), '_blank', 'noopener');
-    });
-  });
 }
 
 function renderGps() {
@@ -240,6 +325,7 @@ function renderGps() {
     gpsDot.className = 'status-dot warn';
     return;
   }
+
   const ageSec = Math.max(0, Math.round((Date.now() - currentLocation.timestamp) / 1000));
   if (locationFresh()) {
     gpsStatus.textContent = 'Ready';
@@ -266,7 +352,9 @@ function initMap() {
     el('mapFallback').style.display = 'grid';
     return;
   }
+
   try {
+    maplibregl.setWorkerUrl('vendor/maplibre-gl-csp-worker.js');
     map = new maplibregl.Map({
       container: 'map',
       style: 'https://tiles.openfreemap.org/styles/liberty',
@@ -276,6 +364,9 @@ function initMap() {
     });
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), 'top-right');
     map.on('load', updateMap);
+    map.on('error', () => {
+      // Map errors should not break the bag-tracking UI.
+    });
   } catch (_) {
     el('mapFallback').style.display = 'grid';
   }
@@ -289,8 +380,12 @@ function makeMarkerClass(className) {
 
 function updateMap() {
   if (!map) return;
-  if (userMarker) { userMarker.remove(); userMarker = null; }
-  bagMarkers.forEach(m => m.remove());
+
+  if (userMarker) {
+    userMarker.remove();
+    userMarker = null;
+  }
+  bagMarkers.forEach(marker => marker.remove());
   bagMarkers = [];
 
   if (currentLocation) {
@@ -299,9 +394,10 @@ function updateMap() {
       .addTo(map);
   }
 
-  const unpicked = state.bags.filter(b => !b.pickedAt);
-  for (const bag of unpicked) {
-    const marker = new maplibregl.Marker({ element: makeMarkerClass(bagIsForgotten(bag) ? 'forgotten' : 'bag') })
+  for (const bag of state.bags.filter(b => !b.pickedAt)) {
+    const marker = new maplibregl.Marker({
+      element: makeMarkerClass(bagIsForgotten(bag) ? 'forgotten' : 'bag')
+    })
       .setLngLat([bag.lon, bag.lat])
       .addTo(map);
     bagMarkers.push(marker);
@@ -318,20 +414,23 @@ async function enableCompass() {
     showToast('Compass is not available on this device');
     return;
   }
+
   try {
     if (typeof DeviceOrientationEvent.requestPermission === 'function') {
       const result = await DeviceOrientationEvent.requestPermission();
       if (result !== 'granted') throw new Error('not granted');
     }
+
     window.addEventListener('deviceorientation', event => {
       let heading = null;
       if (typeof event.webkitCompassHeading === 'number') heading = event.webkitCompassHeading;
       else if (typeof event.alpha === 'number') heading = (360 - event.alpha) % 360;
-      if (heading != null) {
+      if (heading != null && Number.isFinite(heading)) {
         compassHeading = heading;
         renderBags();
       }
     }, true);
+
     compassBtn.textContent = 'Compass enabled';
     compassBtn.disabled = true;
     showToast('Compass enabled');
@@ -359,7 +458,14 @@ document.addEventListener('visibilitychange', () => {
 });
 
 if ('serviceWorker' in navigator) {
-  window.addEventListener('load', () => navigator.serviceWorker.register('service-worker.js').catch(() => {}));
+  window.addEventListener('load', async () => {
+    try {
+      const registration = await navigator.serviceWorker.register('service-worker.js', { updateViaCache: 'none' });
+      registration.update().catch(() => {});
+    } catch (_) {
+      // The app still works online without a service worker.
+    }
+  });
 }
 
 window.addEventListener('load', () => {
@@ -368,3 +474,4 @@ window.addEventListener('load', () => {
   render();
   setInterval(render, 1000);
 });
+

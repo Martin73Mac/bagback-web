@@ -1,66 +1,48 @@
-# BagBack PWA prototype 0.1.0
+# BagBack PWA 0.1.2 strict
 
-A no-build Progressive Web App prototype for iPhone and desktop browsers.
+Production-oriented hardening of the BagBack iPhone/web PWA prototype.
 
-## What works
+## Security changes in 0.1.2
 
-- Start/end a walk
-- Precise browser geolocation with high accuracy requested
-- Drop a bag at the current GPS position
-- Current and forgotten bags
-- Nearest-first bag list
-- Distance and direction arrow
-- Optional device compass permission
-- Pick up a bag
-- Apple Maps walking directions
-- MapLibre GL JS with OpenFreeMap
-- Local-only bag/walk storage using localStorage
-- Installable PWA manifest
-- App-shell service worker for basic offline launch
-- Light/dark mode
+- Switched MapLibre 5.24.0 to its dedicated CSP build.
+- Uses an explicit MapLibre CSP worker URL instead of creating an executable `blob:` worker.
+- Removed `blob:` from `worker-src` and `child-src`.
+- Added `script-src-attr 'none'` so HTML event-handler attributes cannot execute JavaScript.
+- Keeps executable JavaScript limited to BagBack and the exact UNPKG origin needed by the pinned MapLibre package.
+- OpenFreeMap is allowed for map resources but cannot provide executable JavaScript.
+- Service-worker shell cache bumped to `bagback-shell-v3` so installed clients replace the previous shell.
+- Added a Windows PowerShell helper for optional maximum hardening by vendoring MapLibre into the repository.
+- Added a production publication checklist.
 
-## Important iPhone limitation
+## Maximum-strict mode (recommended before public launch)
 
-This web version cannot guarantee continuous GPS updates or nearby reminders when iOS suspends the PWA in the background or while the phone is locked. Open BagBack again to resume location updates.
+On Windows PowerShell, from this folder run:
 
-## Test locally
-
-Geolocation generally requires HTTPS, except that browsers usually allow it on localhost.
-
-From this directory, run for example:
-
-```bash
-python3 -m http.server 8080
+```powershell
+./make-max-strict.ps1
 ```
 
-Then open `http://localhost:8080` on the same computer.
+The script downloads the exact pinned MapLibre GL JS `5.24.0` CSP JavaScript, worker, CSS and license into `vendor/`, rewrites BagBack to use those first-party files, removes UNPKG from the runtime CSP, changes the version marker to `0.1.2-max-strict`, and regenerates `SHA256SUMS.txt`.
 
-For an iPhone test, deploy the site to an HTTPS host such as GitHub Pages.
+After that, test the app and commit the generated `vendor/` directory together with the rest of the site.
 
-## Deploy to GitHub Pages
+## Runtime network access after maximum hardening
 
-1. Create a public repository, for example `bagback-web`.
-2. Upload everything in this folder to the repository root.
-3. Open Settings -> Pages.
-4. Choose Deploy from a branch.
-5. Select `main` and `/ (root)`.
-6. Save and wait for the HTTPS Pages URL.
-7. Open that URL in Safari on iPhone.
-8. Tap Share -> Add to Home Screen.
+- BagBack application code: only from your GitHub Pages site.
+- MapLibre executable code: only from your GitHub Pages site.
+- OpenFreeMap: map styles/data only.
+- Privacy-policy navigation: opens the separate BagBack privacy-policy site when the user taps the link.
 
-## Privacy
+## iPhone limitation
 
-The prototype links to the current BagBack privacy policy:
+As with previous PWA builds, iOS can suspend web geolocation while BagBack is in the background or the phone is locked. Nearby reminders therefore cannot be guaranteed while the PWA is suspended.
 
-https://martin73mac.github.io/bagback-privacy/
+## GitHub Pages deployment
 
-The saved walk/bag database itself is kept in the browser on the device. Map resources are requested from OpenFreeMap when the map is used.
+1. Apply maximum-strict mode if desired (recommended).
+2. Test locally/online on a real iPhone.
+3. Upload all files in this folder to the root of `bagback-web`.
+4. Publish GitHub Pages from protected `main` and `/ (root)`.
+5. Open the Pages URL once online on installed iPhones so the new `bagback-shell-v3` service worker can replace the older shell.
 
-## Next steps
-
-- Add English/Czech/German/Slovak UI translations
-- Add configurable nearby distance
-- Improve iPhone resume/recovery behavior
-- Add in-app foreground-only proximity alert
-- Consider IndexedDB migration instead of localStorage
-- Add a dedicated web privacy-policy section if the PWA becomes public
+See `PRODUCTION_CHECKLIST.md` and `SECURITY.md` before launch.
